@@ -54,7 +54,7 @@ export type AppState = {
   loadManageableUsers: () => Promise<void>
   loadUserData: (userId: string) => Promise<void>
   switchActiveUser: (userId: string) => Promise<void>
-  seedDefaultVendors: (userId: string) => Promise<void>
+  bootstrap: () => Promise<void>
   resetStore: () => void
   // Data actions
   addVendor: (name: string) => Promise<void>

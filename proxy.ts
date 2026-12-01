@@ -1,49 +1,28 @@
-import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { getSessionCookie } from 'better-auth/cookies'
 
-export async function proxy(request: NextRequest) {
-  let supabaseResponse = NextResponse.next({ request })
-
-  const url = (process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL)!
-  const key = (process.env.SUPABASE_PUBLISHABLE_DEFAULT_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY)!
-
-  const supabase = createServerClient(
-    url,
-    key,
-    {
-      cookies: {
-        getAll() {
-          return request.cookies.getAll()
-        },
-        setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
-          supabaseResponse = NextResponse.next({ request })
-          cookiesToSet.forEach(({ name, value, options }) =>
-            supabaseResponse.cookies.set(name, value, options)
-          )
-        },
-      },
-    }
-  )
-
-  // Read session from cookie (no network call)
-  const { data: { session } } = await supabase.auth.getSession()
-
+// Gate de UX: só checa a EXISTÊNCIA do cookie de sessão (sem banco). A validação
+// real é feita por requireSession() em toda Server Action e route handler.
+export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
 
-  // Allow auth routes through
-  if (pathname.startsWith('/login') || pathname.startsWith('/auth')) {
-    return supabaseResponse
+  // Rotas públicas: login, handler de auth e healthcheck
+  if (pathname.startsWith('/login') || pathname.startsWith('/api/auth') || pathname === '/api/health') {
+    return NextResponse.next()
   }
 
-  // Redirect unauthenticated users to /login
-  if (!session) {
+  // Redireciona não autenticados para /login (API recebe 401 JSON, não redirect:
+  // o cliente faz fetch() e um 307 para HTML quebraria o parse)
+  if (!getSessionCookie(request)) {
+    if (pathname.startsWith('/api/')) {
+      return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+    }
     const loginUrl = request.nextUrl.clone()
     loginUrl.pathname = '/login'
     return NextResponse.redirect(loginUrl)
   }
 
-  return supabaseResponse
+  return NextResponse.next()
 }
 
 export const config = {

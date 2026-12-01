@@ -32,6 +32,13 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+.env.local
+
+# Supabase CLI state (contains the DB pooler URL/password)
+supabase/.temp/
+
+# local planning notes
+MIGRATION-PLAN.md
 
 # vercel
 .vercel

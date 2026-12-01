@@ -1,18 +1,9 @@
 import { create } from 'zustand'
-import { AppState, Vendor, Holiday, Schedule, ScheduleEntry } from '@/types'
+import { AppState, Vendor, Holiday, Schedule, ScheduleEntry, ManageableUser } from '@/types'
 import { nanoid } from 'nanoid'
 import { toast } from 'sonner'
-import * as db from './supabase/db'
+import * as db from './db/actions'
 import { computeExpectedDates } from './scheduler'
-
-const DEFAULT_VENDOR_SEEDS = [
-  { name: 'Matilde' },
-  { name: 'Rivânia' },
-  { name: 'Lúcia' },
-  { name: 'Patrícia' },
-  { name: 'Léo' },
-  { name: 'André' },
-]
 
 // Remembers which user an admin is viewing, so the choice survives a page
 // reload (mobile browsers often discard backgrounded tabs). Keyed by the
@@ -124,6 +115,38 @@ async function _syncScheduleDates(
   })
 }
 
+/**
+ * Applies the manageable users list, validating the (possibly restored) active
+ * user against it and falling back to the session user.
+ */
+function applyManageableUsers(
+  users: ManageableUser[],
+  isAdmin: boolean,
+  get: () => AppState,
+  set: (partial: Partial<AppState>) => void
+) {
+  const { sessionUserId, sessionUserEmail, sessionUserAvatar, activeUserId } = get()
+  const fallbackUser =
+    sessionUserId === null
+      ? null
+      : { userId: sessionUserId, email: sessionUserEmail, avatarUrl: sessionUserAvatar }
+  const manageableUsers = users.length > 0 ? users : fallbackUser ? [fallbackUser] : []
+  const activeUser =
+    manageableUsers.find((u) => u.userId === activeUserId) ??
+    manageableUsers.find((u) => u.userId === sessionUserId) ??
+    manageableUsers[0] ??
+    null
+
+  set({
+    manageableUsers,
+    isAdmin,
+    activeUserId: activeUser?.userId ?? sessionUserId,
+    activeUserEmail: activeUser?.email ?? sessionUserEmail,
+    activeUserAvatar: activeUser?.avatarUrl ?? sessionUserAvatar,
+  })
+  writeStoredActiveUserId(sessionUserId, activeUser?.userId ?? sessionUserId)
+}
+
 export const useStore = create<AppState>()((set, get) => ({
   vendors: [],
   holidays: {},
@@ -141,8 +164,8 @@ export const useStore = create<AppState>()((set, get) => ({
   // ── Auth ────────────────────────────────────────────────────────────────────
 
   setUser(userId, email, avatar) {
-    // Supabase re-emits SIGNED_IN when the tab regains focus; keep the
-    // currently selected user instead of snapping back to the session user.
+    // Keep the currently selected user (an admin may be viewing someone else)
+    // instead of snapping back to the session user.
     if (get().sessionUserId === userId) {
       set({ sessionUserEmail: email, sessionUserAvatar: avatar })
       return
@@ -164,26 +187,7 @@ export const useStore = create<AppState>()((set, get) => ({
   async loadManageableUsers() {
     try {
       const { users, isAdmin } = await db.fetchManageableUsers()
-      const { sessionUserId, sessionUserEmail, sessionUserAvatar, activeUserId } = get()
-      const fallbackUser =
-        sessionUserId === null
-          ? null
-          : { userId: sessionUserId, email: sessionUserEmail, avatarUrl: sessionUserAvatar }
-      const manageableUsers = users.length > 0 ? users : fallbackUser ? [fallbackUser] : []
-      const activeUser =
-        manageableUsers.find((u) => u.userId === activeUserId) ??
-        manageableUsers.find((u) => u.userId === sessionUserId) ??
-        manageableUsers[0] ??
-        null
-
-      set({
-        manageableUsers,
-        isAdmin,
-        activeUserId: activeUser?.userId ?? sessionUserId,
-        activeUserEmail: activeUser?.email ?? sessionUserEmail,
-        activeUserAvatar: activeUser?.avatarUrl ?? sessionUserAvatar,
-      })
-      writeStoredActiveUserId(sessionUserId, activeUser?.userId ?? sessionUserId)
+      applyManageableUsers(users, isAdmin, get, set)
     } catch (err) {
       console.error('[loadManageableUsers]', err)
       // Without the list we can't confirm access to a restored user — fall back to self
@@ -234,18 +238,21 @@ export const useStore = create<AppState>()((set, get) => ({
     await get().loadUserData(userId)
   },
 
-  async seedDefaultVendors(userId) {
-    const vendors: Vendor[] = DEFAULT_VENDOR_SEEDS.map((s) => ({
-      id: nanoid(),
-      name: s.name,
-      active: true,
-    }))
-    set({ vendors })
+  // Session + manageable users + default-vendor seed happen server-side in one
+  // action; then the active user's data is loaded.
+  async bootstrap() {
     try {
-      await db.dbSeedVendors(userId, vendors)
-    } catch {
-      toast.error('Erro ao salvar vendedores padrão.')
+      const { sessionUser, manageableUsers, isAdmin } = await db.bootstrap()
+      get().setUser(sessionUser.id, sessionUser.email, sessionUser.avatarUrl)
+      applyManageableUsers(manageableUsers, isAdmin, get, set)
+    } catch (err) {
+      console.error('[bootstrap]', err)
+      toast.error('Erro ao carregar usuários.')
+      return
     }
+    const { activeUserId, sessionUserId } = get()
+    const userId = activeUserId ?? sessionUserId
+    if (userId) await get().loadUserData(userId)
   },
 
   resetStore() {

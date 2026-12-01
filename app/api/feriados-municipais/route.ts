@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { getSessionOrNull } from '@/lib/db/authz'
 
 export async function GET(req: NextRequest) {
+  // O proxy só olha a existência do cookie; aqui a sessão é validada de verdade.
+  if (!(await getSessionOrNull())) return NextResponse.json([], { status: 401 })
+
   const { ano, ibge } = Object.fromEntries(req.nextUrl.searchParams)
   if (!ano || !ibge) return NextResponse.json([], { status: 400 })
 
