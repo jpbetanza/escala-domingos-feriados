@@ -14,18 +14,21 @@ No test suite is configured.
 
 ## Architecture
 
-**Escala Loja** is a Next.js 16 App Router app for auto-generating vendor work schedules (Sundays and holidays). All data is scoped per authenticated user in Supabase.
+**Escala Loja** is a Next.js 16 App Router app for auto-generating vendor work schedules (Sundays and holidays). All data is scoped per authenticated user in a **self-hosted Postgres** (no Supabase any more — see `MIGRATION-PLAN.md`).
 
 ### Data flow
 
 ```
-Supabase DB ← lib/supabase/db.ts ← lib/store.ts (Zustand) ← React components
+Postgres ← lib/db/actions.ts (Server Actions) ← lib/store.ts (Zustand) ← React components
 ```
 
 - `lib/store.ts` — Zustand store (no `persist`). All actions are async and apply **optimistic updates** with rollback on error via `toast.error`. Every action checks `userId` and returns early if null.
-- `lib/supabase/db.ts` — All DB read/write functions. The browser client from `lib/supabase/client.ts` is used here (not the server client).
-- `components/auth-provider.tsx` — Client component wrapping the entire app. On mount, calls `supabase.auth.getUser()`, populates the store, seeds default vendors for new users, and subscribes to `onAuthStateChange`.
-- `proxy.ts` — Route protection (Next.js 16 renames `middleware.ts` → `proxy.ts`; the exported function must be named `proxy`, not `middleware`).
+- `lib/db/actions.ts` — All DB read/write functions, as Server Actions. They run only on the server; the browser never talks to the database.
+- `lib/db/authz.ts` — `requireSession()`, `isAdmin()` and `scopedUserId()`: with no RLS, **every** query must take `user_id` from `scopedUserId()`. A non-admin passing someone else's `targetUserId` gets `Acesso negado`.
+- `lib/db/pool.ts` — lazy `pg.Pool` singleton (`DATABASE_URL`).
+- `lib/auth.ts` / `lib/auth-client.ts` — better-auth with the Google provider; session lives in `escala_sessions`. `proxy.ts` only checks that the session cookie exists (UX gate); route handlers and actions validate for real.
+- `components/auth-provider.tsx` — Client component wrapping the entire app. On mount it calls the `bootstrap()` Server Action (session user + manageable users + default vendors for a new user).
+- `proxy.ts` — Route protection (Next.js 16 renames `middleware.ts` → `proxy.ts`; the exported function must be named `proxy`, not `middleware`). `/api/*` without a session cookie answers `401` JSON instead of redirecting.
 
 ### Scheduling algorithm (`lib/scheduler.ts`)
 
@@ -38,15 +41,15 @@ Supabase DB ← lib/supabase/db.ts ← lib/store.ts (Zustand) ← React componen
 - `ScheduleEntry.vendorsCount` (column `vendors_count`, NULL = yearly default) overrides `Schedule.vendorsPerDay` for one date. Non-locked entries keep their override across regenerations; it is set from the − / + stepper in `EntryEditDialog`.
 - `computeStats` scores each vendor: sunday = 1 point, holiday = 2 points.
 
-### Supabase tables
+### Postgres tables
 
-Tables are defined in `supabase/migrations/20260227000000_escala_tables.sql`. All tables have RLS enabled; every row is owned by `user_id`. Tables: `escala_vendors`, `escala_holidays`, `escala_schedules`, `escala_entries`.
+Schema lives in `db/migrations/0001_init.sql` and is applied by `scripts/migrate.mjs` (runs on container boot: `pg_advisory_lock`, one transaction per file, exit 1 on failure). No RLS — ownership is enforced in code by `lib/db/authz.ts`, so **every query must filter by the `user_id` returned from `scopedUserId()`**.
 
-Migrations in `supabase/migrations/` are applied by the `migrate` job in `.github/workflows/docker.yml` (`supabase db push`) on every push to `main`, before the Docker image is built. It needs the GitHub secrets `SUPABASE_ACCESS_TOKEN` and `SUPABASE_DB_PASSWORD`. Never apply a migration only via the SQL editor without `supabase migration repair`, or `db push` will try to re-run it.
+User-owned tables: `escala_vendors`, `escala_holidays`, `escala_schedules`, `escala_entries`. Auth tables (better-auth): `escala_users`, `escala_accounts`, `escala_sessions`, `escala_verifications`. Admin allowlist: `escala_admins` (email based; add a row to grant admin).
 
-Required env vars: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY`.
+Required env vars: `DATABASE_URL`, `AUTH_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `APP_URL`, plus `FERIADOS_API_KEY` for the holiday proxy.
 
-Google OAuth must be enabled in the Supabase Dashboard. The OAuth callback is handled at `app/auth/callback/route.ts`.
+Google login is configured in the Google Cloud Console; the callback is `https://<host>/api/auth/callback/google` (handled by `app/api/auth/[...all]/route.ts`).
 
 ### UI stack
 

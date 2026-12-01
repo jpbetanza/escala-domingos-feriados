@@ -1,7 +1,7 @@
 'use client'
 
 import { Button } from '@/components/ui/button'
-import { createClient } from '@/lib/supabase/client'
+import { authClient } from '@/lib/auth-client'
 import { useState } from 'react'
 import { Loader2 } from 'lucide-react'
 
@@ -10,13 +10,7 @@ export function LoginButton() {
 
   async function handleLogin() {
     setLoading(true)
-    const supabase = createClient()
-    await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: `${process.env.NEXT_PUBLIC_SITE_URL ?? location.origin}/auth/callback`,
-      },
-    })
+    await authClient.signIn.social({ provider: 'google', callbackURL: '/' })
     // Don't setLoading(false) — page will redirect
   }
 

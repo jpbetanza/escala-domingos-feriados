@@ -17,6 +17,7 @@ const geistMono = Geist_Mono({
 
 // Force server-side rendering on every request so process.env values
 // (set in Portainer at runtime) are read fresh, not captured at build time.
+// Also keeps the build from needing a database.
 export const dynamic = 'force-dynamic'
 
 export const metadata: Metadata = {
@@ -29,25 +30,9 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode
 }>) {
-  // SUPABASE_URL / SUPABASE_PUBLISHABLE_DEFAULT_KEY are server-only env vars
-  // (set in Portainer at runtime). Fallback to NEXT_PUBLIC_ variants for local dev.
-  const supabaseUrl = process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL ?? ''
-  const supabaseKey =
-    process.env.SUPABASE_PUBLISHABLE_DEFAULT_KEY ??
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY ??
-    ''
-
   return (
     <html lang="pt-BR">
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased`} suppressHydrationWarning>
-        {/* First element in <body>: synchronous blocking script that sets
-            window.__supabaseConfig before any React/JS module runs.
-            Values come from server-side env vars at request time (runtime). */}
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `window.__supabaseConfig=${JSON.stringify({ url: supabaseUrl, key: supabaseKey })}`,
-          }}
-        />
         <AuthProvider>
           <div className="flex min-h-screen md:h-screen md:overflow-hidden">
             <AppSidebar />
