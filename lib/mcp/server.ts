@@ -42,7 +42,10 @@ class TargetError extends Error {}
 /** Executa a tool com mensagens de erro em pt-BR; nunca devolve stack trace. */
 async function guarded(scopes: Set<string>, scope: string, run: () => Promise<CallToolResult>): Promise<CallToolResult> {
   if (!scopes.has(scope)) {
-    return fail(`Esta ferramenta exige o scope "${scope}". Reautorize o cliente MCP concedendo esse acesso.`)
+    return fail(
+      `Esta ferramenta exige o scope "${scope}", que este token não tem. ` +
+        `Remova o conector MCP e conecte de novo, aceitando as permissões de leitura e de escrita.`
+    )
   }
   try {
     return await run()

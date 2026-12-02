@@ -1,6 +1,6 @@
 import { requireMcpAuth } from '@better-auth/mcp'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
-import { auth, MCP_RESOURCE, MCP_SCOPE_READ } from '@/lib/auth'
+import { auth, MCP_RESOURCE, MCP_SCOPE_READ, MCP_SCOPE_WRITE } from '@/lib/auth'
 import { createEscalaMcpServer } from '@/lib/mcp/server'
 import { consumeRateLimit } from '@/lib/mcp/rate-limit'
 
@@ -44,7 +44,14 @@ const handler = requireMcpAuth(
       await server.close().catch(() => {})
     }
   },
-  { resource: MCP_RESOURCE, requiredScopes: [MCP_SCOPE_READ] }
+  {
+    resource: MCP_RESOURCE,
+    requiredScopes: [MCP_SCOPE_READ],
+    // O 401 anuncia TODOS os scopes que as tools podem usar. O cliente MCP segue esse
+    // anuncio ao pedir autorizacao: anunciar so "read" fazia o token nascer sem escrita
+    // e toda chamada a atualizar_entry falhava com "exige o scope escala:write".
+    challengeScopes: [MCP_SCOPE_READ, MCP_SCOPE_WRITE],
+  }
 )
 
 export const POST = handler
@@ -54,7 +61,14 @@ export const POST = handler
 const methodNotAllowed = requireMcpAuth(
   auth,
   () => jsonRpcError(405, 'Método não permitido. Use POST.', { Allow: 'POST' }),
-  { resource: MCP_RESOURCE, requiredScopes: [MCP_SCOPE_READ] }
+  {
+    resource: MCP_RESOURCE,
+    requiredScopes: [MCP_SCOPE_READ],
+    // O 401 anuncia TODOS os scopes que as tools podem usar. O cliente MCP segue esse
+    // anuncio ao pedir autorizacao: anunciar so "read" fazia o token nascer sem escrita
+    // e toda chamada a atualizar_entry falhava com "exige o scope escala:write".
+    challengeScopes: [MCP_SCOPE_READ, MCP_SCOPE_WRITE],
+  }
 )
 
 export const GET = methodNotAllowed
