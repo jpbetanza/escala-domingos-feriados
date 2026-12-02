@@ -1,10 +1,23 @@
 import { betterAuth } from 'better-auth'
 import { nextCookies } from 'better-auth/next-js'
+import { jwt } from 'better-auth/plugins'
+import { mcp } from '@better-auth/mcp'
 import { getPool } from '@/lib/db/pool'
 
 // Env lida de forma tolerante: o `next build` roda sem GOOGLE_* / AUTH_SECRET.
 // Em runtime o stack tem de fornecer todas (ver MIGRATION-PLAN.md, seção 8.2).
 const appUrl = process.env.APP_URL
+
+/** Identificador (audience) do servidor MCP; os tokens emitidos ficam presos a ele. */
+export const MCP_RESOURCE = `${appUrl ?? 'http://localhost:3000'}/api/mcp`
+
+/** Scopes OAuth do MCP: leitura e escrita nos dados do próprio usuário. */
+export const MCP_SCOPE_READ = 'escala:read'
+export const MCP_SCOPE_WRITE = 'escala:write'
+
+// camelCase -> snake_case, para mapear as colunas das tabelas do plugin OAuth.
+const snake = (names: string[]): Record<string, string> =>
+  Object.fromEntries(names.map((n) => [n, n.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)]))
 
 export const auth = betterAuth({
   database: getPool(),
@@ -50,6 +63,9 @@ export const auth = betterAuth({
   },
   verification: {
     modelName: 'escala_verifications',
+    // Sem secondary storage já é o comportamento; explicitar dá ao tipo uma propriedade
+    // em comum com o que requireMcpAuth espera (senão o TS rejeita `auth` como argumento).
+    storeInDatabase: true,
     fields: {
       expiresAt: 'expires_at',
       createdAt: 'created_at',
@@ -72,6 +88,80 @@ export const auth = betterAuth({
     },
   },
 
-  // nextCookies() tem de ser o último plugin.
-  plugins: [nextCookies()],
+  // O plugin jwt assina os access tokens; o /token dele fica desligado porque
+  // o fluxo OAuth emite os tokens em /oauth2/token.
+  disabledPaths: ['/token'],
+
+  plugins: [
+    jwt({
+      schema: {
+        jwks: {
+          modelName: 'escala_jwks',
+          fields: snake(['publicKey', 'privateKey', 'createdAt', 'expiresAt']),
+        },
+      },
+    }),
+    // mcp() É o provedor OAuth (substitui oauthProvider(); não registrar os dois).
+    mcp({
+      resource: MCP_RESOURCE,
+      loginPage: '/login',
+      consentPage: '/oauth/consent',
+      scopes: ['openid', 'profile', 'email', 'offline_access', MCP_SCOPE_READ, MCP_SCOPE_WRITE],
+      // Clientes MCP (Claude Desktop, Cursor...) se registram sozinhos, sem sessão (RFC 7591).
+      allowDynamicClientRegistration: true,
+      allowUnauthenticatedClientRegistration: true,
+      schema: {
+        oauthClient: {
+          modelName: 'escala_oauth_clients',
+          fields: {
+            requirePKCE: 'require_pkce', // o snake() geraria require_p_k_c_e
+            ...snake([
+            'clientId', 'clientSecret', 'clientDiscoveryId', 'skipConsent', 'enableEndSession',
+            'subjectType', 'clientCredentialsScopes', 'userId', 'createdAt', 'updatedAt',
+            'softwareId', 'softwareVersion', 'softwareStatement', 'redirectUris',
+            'postLogoutRedirectUris', 'backchannelLogoutUri', 'backchannelLogoutSessionRequired',
+            'tokenEndpointAuthMethod', 'applicationType', 'jwksUri', 'grantTypes', 'responseTypes',
+            'dpopBoundAccessTokens', 'referenceId',
+            ]),
+          },
+        },
+        oauthResource: {
+          modelName: 'escala_oauth_resources',
+          fields: snake([
+            'accessTokenTtl', 'refreshTokenTtl', 'signingAlgorithm', 'signingKeyId', 'allowedScopes',
+            'customClaims', 'dpopBoundAccessTokensRequired', 'createdAt', 'updatedAt', 'policyVersion',
+          ]),
+        },
+        oauthClientResource: {
+          modelName: 'escala_oauth_client_resources',
+          fields: snake(['clientId', 'resourceId', 'createdAt']),
+        },
+        oauthRefreshToken: {
+          modelName: 'escala_oauth_refresh_tokens',
+          fields: snake([
+            'clientId', 'sessionId', 'userId', 'referenceId', 'authorizationCodeId',
+            'requestedUserInfoClaims', 'expiresAt', 'createdAt', 'rotatedAt',
+            'rotationReplayResponse', 'rotationReplayExpiresAt', 'authTime',
+          ]),
+        },
+        oauthAccessToken: {
+          modelName: 'escala_oauth_access_tokens',
+          fields: snake([
+            'clientId', 'sessionId', 'userId', 'referenceId', 'authorizationCodeId',
+            'requestedUserInfoClaims', 'refreshId', 'expiresAt', 'createdAt',
+          ]),
+        },
+        oauthConsent: {
+          modelName: 'escala_oauth_consents',
+          fields: snake(['clientId', 'userId', 'referenceId', 'requestedUserInfoClaims', 'createdAt', 'updatedAt']),
+        },
+        oauthClientAssertion: {
+          modelName: 'escala_oauth_client_assertions',
+          fields: snake(['expiresAt']),
+        },
+      },
+    }),
+    // nextCookies() tem de ser o último plugin.
+    nextCookies(),
+  ],
 })

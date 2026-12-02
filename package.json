@@ -9,7 +9,9 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@better-auth/mcp": "^1.7.29",
     "@hookform/resolvers": "^5.2.2",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "better-auth": "^1.7.29",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

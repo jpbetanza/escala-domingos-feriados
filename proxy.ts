@@ -6,8 +6,16 @@ import { getSessionCookie } from 'better-auth/cookies'
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
 
-  // Rotas públicas: login, handler de auth e healthcheck
-  if (pathname.startsWith('/login') || pathname.startsWith('/api/auth') || pathname === '/api/health') {
+  // Rotas públicas: login, handler de auth e healthcheck. Também passam a metadata OAuth
+  // (/.well-known, pública por definição) e /api/mcp, que valida o bearer token por conta
+  // própria e precisa responder 401 com WWW-Authenticate (não o 401 genérico abaixo).
+  if (
+    pathname.startsWith('/login') ||
+    pathname.startsWith('/api/auth') ||
+    pathname.startsWith('/.well-known/') ||
+    pathname === '/api/mcp' ||
+    pathname === '/api/health'
+  ) {
     return NextResponse.next()
   }
 
