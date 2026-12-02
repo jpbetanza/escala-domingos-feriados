@@ -34,7 +34,7 @@ export async function exportToExcel(schedule: Schedule, vendors: Vendor[]): Prom
   const wb = utils.book_new()
 
   for (let m = 0; m < 12; m++) {
-    const entries = byMonth[m] ?? []
+    const entries = (byMonth[m] ?? []).slice().sort((a, b) => a.date.localeCompare(b.date))
     const monthName = capitalizeFirst(
       format(new Date(schedule.year, m, 1), 'MMMM', { locale: ptBR })
     )
@@ -77,9 +77,45 @@ export async function exportToExcel(schedule: Schedule, vendors: Vendor[]): Prom
   writeFile(wb, `cronograma-${schedule.year}.xlsx`)
 }
 
+/**
+ * Escreve uma lista de nomes em UMA linha, encolhendo a fonte até caber e, se nem no
+ * menor tamanho couber, corta em nomes inteiros e acrescenta "+N". Evita o wrap do
+ * jsPDF (que passava por cima da linha seguinte em meses com 6 vendedores no dia).
+ */
+function drawFittedList(
+  pdf: import('jspdf').jsPDF,
+  text: string,
+  names: string[],
+  x: number,
+  y: number,
+  maxWidth: number,
+  sizes = [8, 7.5, 7, 6.5, 6, 5.8, 5.5]
+): void {
+  for (const size of sizes) {
+    pdf.setFontSize(size)
+    if (pdf.getTextWidth(text) <= maxWidth) {
+      pdf.text(text, x, y)
+      return
+    }
+  }
+  // nem no menor tamanho cabe: adiciona nomes até estourar e resume o resto em "+N"
+  const size = sizes[sizes.length - 1]
+  pdf.setFontSize(size)
+  const partes: string[] = []
+  for (let i = 0; i < names.length; i++) {
+    const tentativa = [...partes, names[i]].join(', ')
+    const restantes = names.length - (partes.length + 1)
+    const rotulo = restantes > 0 ? `${tentativa} +${restantes}` : tentativa
+    if (pdf.getTextWidth(rotulo) > maxWidth && partes.length > 0) break
+    partes.push(names[i])
+  }
+  const restantes = names.length - partes.length
+  const final = restantes > 0 ? `${partes.join(', ')} +${restantes}` : partes.join(', ')
+  pdf.text(pdf.getTextWidth(final) <= maxWidth ? final : `${partes[0] ?? names[0]} +${names.length - 1}`, x, y)
+}
+
 export async function exportToPDF(schedule: Schedule, vendors: Vendor[]): Promise<void> {
   const { default: jsPDF } = await import('jspdf')
-
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
 
   const pageW = pdf.internal.pageSize.getWidth()   // 210 mm
@@ -94,7 +130,7 @@ export async function exportToPDF(schedule: Schedule, vendors: Vendor[]): Promis
   const GRID_TOP = 28
   const ROW_H = 53
   const MONTH_HEADER_H = 6
-  const ENTRY_H = 5.5
+  const ENTRY_H = 4.6
   const MAX_ENTRIES = Math.floor((ROW_H - MONTH_HEADER_H) / ENTRY_H) // 8
 
   // Column X: 12, 75, 138
@@ -140,7 +176,7 @@ export async function exportToPDF(schedule: Schedule, vendors: Vendor[]): Promis
     const colIdx = m % 3
     const cellX = COL_X[colIdx]
     const cellY = ROW_Y[rowIdx]
-    const entries = byMonth[m] ?? []
+    const entries = (byMonth[m] ?? []).slice().sort((a, b) => a.date.localeCompare(b.date))
 
     // Cell border
     pdf.setDrawColor(203, 213, 225)
@@ -174,21 +210,22 @@ export async function exportToPDF(schedule: Schedule, vendors: Vendor[]): Promis
       }
 
       // Date column
-      pdf.setFontSize(12)
-      pdf.setFont('helvetica', 'normal')
+      pdf.setFontSize(8.5)
+      pdf.setFont('helvetica', 'bold')
       pdf.setTextColor(15, 23, 42)
       pdf.text(format(parseISO(entry.date), 'dd/MM'), cellX + 2, textY)
 
-      // Vendors / closed label
+      // Vendors / closed label — sempre em UMA linha (drawFittedList encolhe/trunca)
       if (entry.closed) {
+        pdf.setFontSize(8)
         pdf.setFont('helvetica', 'italic')
         pdf.setTextColor(100, 116, 139)
         pdf.text('FECHADO', cellX + 15, textY)
       } else {
-        const names = entry.vendorIds.map((id) => getVendorName(id, vendors)).join(', ')
+        const nomes = entry.vendorIds.map((id) => getVendorName(id, vendors))
         pdf.setFont('helvetica', 'normal')
         pdf.setTextColor(15, 23, 42)
-        pdf.text(names, cellX + 15, textY, { maxWidth: COL_W - 17 })
+        drawFittedList(pdf, nomes.join(', '), nomes, cellX + 15, textY, COL_W - 17)
       }
 
       // Row separator
