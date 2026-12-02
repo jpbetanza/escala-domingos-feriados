@@ -103,6 +103,15 @@ export async function getUserEmail(userId: string): Promise<string | null> {
   return rows[0]?.email ?? null
 }
 
+/** Busca por e-mail (case-insensitive). Usada pelo modo admin do MCP. */
+export async function findUserByEmail(email: string): Promise<{ id: string; email: string } | null> {
+  const { rows } = await getPool().query<{ id: string; email: string }>(
+    'select id, email from escala_users where lower(email) = lower($1) limit 1',
+    [email.trim()]
+  )
+  return rows[0] ?? null
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Edição de uma entry (usada pelo MCP)
 // ─────────────────────────────────────────────────────────────────────────────
