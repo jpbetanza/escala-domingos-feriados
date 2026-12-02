@@ -4,6 +4,7 @@ import { nanoid } from 'nanoid'
 import type { PoolClient } from 'pg'
 import { Vendor, Holiday, Schedule, ScheduleEntry, ManageableUser } from '@/types'
 import { getPool } from './pool'
+import { loadUserData } from './user-data'
 import { isAdmin, requireSession, scopedUserId, type AppSession } from './authz'
 
 // Server Actions são endpoints POST públicos: cada uma começa com scopedUserId()
@@ -97,70 +98,8 @@ export async function fetchAllUserData(userId: string): Promise<{
   holidays: Record<number, Holiday[]>
   schedules: Record<number, Schedule>
 }> {
-  const uid = await scopedUserId(userId)
-  const pool = getPool()
-
-  const [vendorsRes, holidaysRes, schedulesRes, entriesRes] = await Promise.all([
-    pool.query<{ id: string; name: string; active: boolean }>(
-      'select id, name, active from escala_vendors where user_id = $1',
-      [uid]
-    ),
-    pool.query<{ id: string; year: number; date: string; name: string; type: string | null }>(
-      'select id, year, date, name, type from escala_holidays where user_id = $1',
-      [uid]
-    ),
-    pool.query<{ year: number; vendors_per_day: number }>(
-      'select year, vendors_per_day from escala_schedules where user_id = $1',
-      [uid]
-    ),
-    pool.query<{
-      id: string
-      year: number
-      date: string
-      type: string
-      vendor_ids: string[]
-      closed: boolean
-      locked: boolean | null
-      note: string | null
-      vendors_count: number | null
-    }>(
-      'select id, year, date, type, vendor_ids, closed, locked, note, vendors_count from escala_entries where user_id = $1',
-      [uid]
-    ),
-  ])
-
-  const vendors: Vendor[] = vendorsRes.rows.map((r) => ({ id: r.id, name: r.name, active: r.active }))
-
-  const holidays: Record<number, Holiday[]> = {}
-  for (const r of holidaysRes.rows) {
-    if (!holidays[r.year]) holidays[r.year] = []
-    holidays[r.year].push({ id: r.id, date: r.date, name: r.name, type: (r.type ?? 'holiday') as Holiday['type'] })
-  }
-
-  const schedules: Record<number, Schedule> = {}
-  for (const r of schedulesRes.rows) {
-    const yearEntries = entriesRes.rows
-      .filter((e) => e.year === r.year)
-      .map((e) => ({
-        id: e.id,
-        date: e.date,
-        type: e.type as 'sunday' | 'holiday',
-        vendorIds: e.vendor_ids,
-        closed: e.closed,
-        locked: e.locked ?? false,
-        note: e.note ?? undefined,
-        vendorsCount: e.vendors_count ?? undefined,
-      } satisfies ScheduleEntry))
-      .sort((a, b) => a.date.localeCompare(b.date))
-
-    schedules[r.year] = {
-      year: r.year,
-      vendorsPerDay: r.vendors_per_day as 2 | 3,
-      entries: yearEntries,
-    }
-  }
-
-  return { vendors, holidays, schedules }
+  // A leitura em si vive em user-data.ts (compartilhada com o servidor MCP).
+  return loadUserData(await scopedUserId(userId))
 }
 
 export async function fetchManageableUsers(): Promise<{

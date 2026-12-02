@@ -64,6 +64,10 @@ Google login is configured in the Google Cloud Console; the callback is `https:/
 - `app/api/cidades/route.ts` — proxies the IBGE API to list municipalities by state (cached 24 h).
 - `app/api/feriados-municipais/route.ts` — proxies calendario.com.br to fetch municipal/state holidays; the response is XOR-decoded from base64 before being parsed as XML. Returns holidays of `type_code` 2 or 3 only.
 
+### MCP
+
+O app também é servidor MCP remoto com OAuth 2.1 (`@better-auth/mcp`, plugin `mcp()` em `lib/auth.ts` — substitui `oauthProvider()`, nunca registrar os dois). Endpoint `app/api/mcp/route.ts` (stateless, `requireMcpAuth`, rate limit 60/min), tools em `lib/mcp/server.ts`, dados em `lib/db/user-data.ts` (recebe `userId` do `sub` do token; **não** é `'use server'`), consentimento em `app/oauth/consent`, metadata em `app/.well-known/*`. `proxy.ts` deixa `/.well-known/*` e `/api/mcp` passarem (o MCP valida o bearer sozinho). Detalhes, scopes e config de cliente: [docs/mcp.md](docs/mcp.md).
+
 ## Known gotchas
 
 - **date-fns v4**: `isSunday` cannot be passed directly as a `.filter()` callback due to `ContextOptions` type — always wrap: `.filter((d) => isSunday(d))`.
